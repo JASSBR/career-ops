@@ -33,8 +33,11 @@
  * means "the posting contains wording of this kind", and the reader still has
  * to judge whether the wording is specific enough.
  *
- * English only. Locale mode sets can extend the soft-verb list without editing
- * this file by passing `extraSoftVerbs` to analyzeRoleClarity().
+ * Languages: English and French (LANGUAGE_PACKS). Every pack reads the posting
+ * and the strongest answer per point is kept, so no flag is needed and no text
+ * from the posting selects a language. A posting in any other language still
+ * reads as six `missing` points. Locale mode sets can extend the soft-verb list
+ * without editing this file by passing `extraSoftVerbs` to analyzeRoleClarity().
  *
  * Run: node role-clarity.mjs <jd-file>             (JSON to stdout)
  *      node role-clarity.mjs <jd-file> --summary   (human-readable)
@@ -170,21 +173,25 @@ const NAMED_DEPARTMENT = /\b(?:in|within|of|for|from)\s+(?:the\s+)?[\w&\s-]{2,40
 const SUPERVISOR_WORD = /\b(?:supervisor|line\s+manager|manager|director|head\s+of|team\s+lead|lead)\b/i;
 const DEPARTMENT_WORD = /\b(?:department|division|team|group|office|unit)\b/i;
 
-function detectSupervisor(segments) {
-  const strong = firstMatches(segments, (s) => REPORTS_TO.test(s), 1, REPORTS_TO);
+const SUPERVISOR_CONTEXT = /\b(?:under|with|alongside|led\s+by|guidance\s+of|direction\s+of|join(?:ing)?)\b/i;
+const JOINS_A_TEAM = /\b(?:join|within|part\s+of)\s+(?:the|our)\s+[\w&\s-]{2,40}\b(?:department|division|team|group|office|unit)\b/i;
+const CAPITALIZED_DEPARTMENT = /\b[A-Z][\w&-]+\s+(?:Department|Division|Team|Group|Office)\b/;
+
+function detectSupervisor(segments, P) {
+  const strong = firstMatches(segments, (s) => P.REPORTS_TO.test(s), 1, P.REPORTS_TO);
   if (strong.length) {
     // Both halves of the point must be evidenced: who, and in which department.
-    const dept = firstMatches(segments, (s) => NAMED_DEPARTMENT.test(s), 1, NAMED_DEPARTMENT);
+    const dept = firstMatches(segments, (s) => P.NAMED_DEPARTMENT.test(s), 1, P.NAMED_DEPARTMENT);
     if (dept.length) return { status: 'present', evidence: dept[0] === strong[0] ? strong : [...strong, ...dept] };
     return { status: 'partial', evidence: strong };
   }
   const weak = firstMatches(
     segments,
-    (s) => SUPERVISOR_WORD.test(s) && /\b(?:under|with|alongside|led\s+by|guidance\s+of|direction\s+of|join(?:ing)?)\b/i.test(s)
-      || /\b(?:join|within|part\s+of)\s+(?:the|our)\s+[\w&\s-]{2,40}\b(?:department|division|team|group|office|unit)\b/i.test(s)
-      || (DEPARTMENT_WORD.test(s) && /\b[A-Z][\w&-]+\s+(?:Department|Division|Team|Group|Office)\b/.test(s)),
+    (s) => P.SUPERVISOR_WORD.test(s) && P.SUPERVISOR_CONTEXT.test(s)
+      || P.JOINS_A_TEAM.test(s)
+      || (P.DEPARTMENT_WORD.test(s) && P.CAPITALIZED_DEPARTMENT.test(s)),
     2,
-    DEPARTMENT_WORD,
+    P.DEPARTMENT_WORD,
   );
   return weak.length ? { status: 'partial', evidence: weak } : { status: 'missing', evidence: [] };
 }
@@ -192,9 +199,9 @@ function detectSupervisor(segments) {
 const OWNED_ACTION = /\b(?:responsible\s+for|accountable\s+for|you\s+will\s+(?:own|lead|manage|run|build|design|develop|deliver|drive|oversee|create|maintain|write|plan)|will\s+(?:own|lead|manage|oversee)|own(?:ing)?\s+the|lead(?:ing)?\s+the|owns?\s+)\b/i;
 const RESPONSIBILITY_HEADING = /^(?:#+\s*)?(?:key\s+|main\s+|core\s+)?(?:responsibilities|duties|what\s+you(?:'|’)?ll\s+do|what\s+you\s+will\s+do|the\s+role|scope(?:\s+of\s+work)?|about\s+the\s+role)\s*:?\s*$/i;
 
-function detectScope(segments) {
-  const owned = firstMatches(segments, (s) => OWNED_ACTION.test(s), 3, OWNED_ACTION);
-  const headingIdx = segments.findIndex((s) => RESPONSIBILITY_HEADING.test(s));
+function detectScope(segments, P) {
+  const owned = firstMatches(segments, (s) => P.OWNED_ACTION.test(s), 3, P.OWNED_ACTION);
+  const headingIdx = segments.findIndex((s) => P.RESPONSIBILITY_HEADING.test(s));
   if (owned.length >= 2) return { status: 'present', evidence: owned.slice(0, 2) };
   if (owned.length === 1) return { status: 'partial', evidence: owned };
   if (headingIdx !== -1) {
@@ -209,24 +216,24 @@ function detectScope(segments) {
 const DELIVERABLE_WORD = /\b(?:deliverables?|outputs?|you\s+will\s+(?:produce|deliver|publish|write|prepare|ship|launch|create|build|draft)|will\s+(?:produce|deliver|publish|ship|launch))\b/i;
 const FORMAT_NOUN = /\b(?:reports?|dashboards?|curricul(?:um|a)|courses?|documents?|documentation|plans?|roadmaps?|modules?|manuals?|guides?|presentations?|policies|policy|prototypes?|releases?|pipelines?|datasets?|playbooks?|runbooks?|proposals?|specs?|specifications?|training\s+materials?|workshops?|handbooks?)\b/i;
 
-function detectDeliverables(segments) {
-  const both = firstMatches(segments, (s) => DELIVERABLE_WORD.test(s) && FORMAT_NOUN.test(s), 2, DELIVERABLE_WORD);
+function detectDeliverables(segments, P) {
+  const both = firstMatches(segments, (s) => P.DELIVERABLE_WORD.test(s) && P.FORMAT_NOUN.test(s), 2, P.DELIVERABLE_WORD);
   if (both.length) return { status: 'present', evidence: both };
-  const word = firstMatches(segments, (s) => DELIVERABLE_WORD.test(s), 2, DELIVERABLE_WORD);
+  const word = firstMatches(segments, (s) => P.DELIVERABLE_WORD.test(s), 2, P.DELIVERABLE_WORD);
   return word.length ? { status: 'partial', evidence: word } : { status: 'missing', evidence: [] };
 }
 
 const MEASURE_TERM = /\b(?:success\s+(?:is|will\s+be|looks\s+like|means|measure)|measured\s+(?:by|on|against)|KPIs?|OKRs?|metrics?|targets?|quota|success\s+criteria|performance\s+indicators?)\b/i;
 const HORIZON_TERM = /\b(?:first|initial)\s+(?:30|60|90|three|six|3|6)\b|\bwithin\s+(?:the\s+first\s+)?(?:\d+|three|six|a\s+few)\s+(?:days|weeks|months)\b|\b(?:30|60|90)[-\s]day\b|\bby\s+the\s+end\s+of\s+(?:the\s+)?(?:first\s+)?(?:quarter|term|semester|\d+\s+months)\b|\bfirst\s+(?:quarter|year|term|semester)\b/i;
 
-function detectSuccess(segments) {
+function detectSuccess(segments, P) {
   // `present` only when ONE segment ties a measure to the initial period. A
   // measure and a horizon in unrelated sentences ("The first 90 days are
   // onboarding. Annual KPIs decide bonuses.") is `partial`.
-  const linked = firstMatches(segments, (s) => MEASURE_TERM.test(s) && HORIZON_TERM.test(s), 1, MEASURE_TERM);
+  const linked = firstMatches(segments, (s) => P.MEASURE_TERM.test(s) && P.HORIZON_TERM.test(s), 1, P.MEASURE_TERM);
   if (linked.length) return { status: 'present', evidence: linked };
-  const measure = firstMatches(segments, (s) => MEASURE_TERM.test(s), 1, MEASURE_TERM);
-  const horizon = firstMatches(segments, (s) => HORIZON_TERM.test(s), 1, HORIZON_TERM);
+  const measure = firstMatches(segments, (s) => P.MEASURE_TERM.test(s), 1, P.MEASURE_TERM);
+  const horizon = firstMatches(segments, (s) => P.HORIZON_TERM.test(s), 1, P.HORIZON_TERM);
   const either = [...measure, ...horizon];
   return either.length ? { status: 'partial', evidence: either } : { status: 'missing', evidence: [] };
 }
@@ -234,16 +241,16 @@ function detectSuccess(segments) {
 const COORD_VERB = /\b(?:work(?:s|ing)?\s+(?:closely\s+|cross-functionally\s+)?with|partner(?:s|ing)?\s+with|collaborat(?:e|es|ing)\s+with|liais(?:e|es|ing)\s+with|coordinat(?:e|es|ing)\s+with|cross-functional)\b/i;
 const NAMED_GROUP = /\b(?:engineering|engineers|product|design(?:ers)?|finance|legal|HR|human\s+resources|marketing|sales|operations|support|data|security|IT|vendors?|suppliers?|instructors?|faculty|executives?|leadership|customers?|clients?|procurement|regional\s+managers?|account\s+managers?|recruiters?|trainers?|developers?|analysts?|nurses?|teachers?)\b/i;
 
-function detectCoordination(segments) {
+function detectCoordination(segments, P) {
   const named = firstMatches(
     segments,
     (s) => {
-      const m = COORD_VERB.exec(s);
-      return m !== null && NAMED_GROUP.test(s.slice(m.index, m.index + m[0].length + 80));
+      const m = P.COORD_VERB.exec(s);
+      return m !== null && P.NAMED_GROUP.test(s.slice(m.index, m.index + m[0].length + 80));
     },
   );
   if (named.length) return { status: 'present', evidence: named };
-  const verbOnly = firstMatches(segments, (s) => COORD_VERB.test(s), 2, COORD_VERB);
+  const verbOnly = firstMatches(segments, (s) => P.COORD_VERB.test(s), 2, P.COORD_VERB);
   return verbOnly.length ? { status: 'partial', evidence: verbOnly } : { status: 'missing', evidence: [] };
 }
 
@@ -251,10 +258,10 @@ const CADENCE_TERM = /\b(?:daily|weekly|bi-?weekly|fortnightly|monthly|quarterly
 const DELIVERY_CONTEXT = /\b(?:deliver\w*|release\w*|ship\w*|updates?|report\w*|review\w*|check-?ins?|milestones?|launch\w*|publish\w*|cycles?|sprints?|deadlines?|demos?|stand-?ups?)\b/i;
 const VAGUE_CADENCE = /\b(?:regular(?:ly)?|ongoing|periodic(?:ally)?|timely|tight\s+deadlines?|deadlines?|fast-paced)\b/i;
 
-function detectCadence(segments) {
-  const strong = firstMatches(segments, (s) => CADENCE_TERM.test(s) && DELIVERY_CONTEXT.test(s), 2, CADENCE_TERM);
+function detectCadence(segments, P) {
+  const strong = firstMatches(segments, (s) => P.CADENCE_TERM.test(s) && P.DELIVERY_CONTEXT.test(s), 2, P.CADENCE_TERM);
   if (strong.length) return { status: 'present', evidence: strong };
-  const weak = firstMatches(segments, (s) => CADENCE_TERM.test(s) || VAGUE_CADENCE.test(s), 2, CADENCE_TERM);
+  const weak = firstMatches(segments, (s) => P.CADENCE_TERM.test(s) || P.VAGUE_CADENCE.test(s), 2, P.CADENCE_TERM);
   return weak.length ? { status: 'partial', evidence: weak } : { status: 'missing', evidence: [] };
 }
 
@@ -267,10 +274,153 @@ const DETECTORS = {
   cadence: detectCadence,
 };
 
+// --- language packs -----------------------------------------------------------
+// A pack is the set of patterns the six detectors read. English is the set
+// defined above. Each further language supplies the same names.
+
+const EN = {
+  id: 'en',
+  REPORTS_TO,
+  NAMED_DEPARTMENT,
+  SUPERVISOR_WORD,
+  SUPERVISOR_CONTEXT,
+  JOINS_A_TEAM,
+  DEPARTMENT_WORD,
+  CAPITALIZED_DEPARTMENT,
+  OWNED_ACTION,
+  RESPONSIBILITY_HEADING,
+  DELIVERABLE_WORD,
+  FORMAT_NOUN,
+  MEASURE_TERM,
+  HORIZON_TERM,
+  COORD_VERB,
+  NAMED_GROUP,
+  CADENCE_TERM,
+  DELIVERY_CONTEXT,
+  VAGUE_CADENCE,
+  SOFT_VERB_PATTERNS,
+};
+
+// French. `\b` is ASCII-only in JavaScript, so a word that starts or ends with
+// an accented letter ("équipe", "rattaché") is bounded with these two instead.
+const L = '(?<![\\p{L}\\p{N}_])';
+const R = '(?![\\p{L}\\p{N}_])';
+const fr = (source, flags = 'iu') => new RegExp(source, flags);
+// Inclusive spellings: rattaché, rattachée, rattaché(e), rattaché·e, rattaché.e, and plurals.
+const E = '(?:e|\\(e\\)|[·.-]e)?s?';
+const FR_UNIT = '(?:pôle|département|direction|division|service|équipe|agence|practice|business\\s+unit|BU|entité|cellule|tribu|squad)';
+const FR_UNIT_CASED = '(?:[Pp]ôle|[Dd]épartement|[Dd]irection|[Dd]ivision|[Ss]ervice|[ÉéEe]quipe|[Aa]gence|[Pp]ractice|[Bb]usiness\\s+[Uu]nit|BU|[Ee]ntité|[Cc]ellule|[Tt]ribu|[Ss]quad)';
+// Verbs that say what the person owns, as French postings write them: an
+// infinitive opening a bullet ("- Piloter les évolutions"), or "vous pilotez".
+// A unit counts as named only after a determiner ("du pôle Data", "l'équipe Apps"),
+// so a product name that happens to hold one ("Azure Service Bus") does not.
+const FR_NAMED_UNIT = `(?:${L}(?:[Ll]e|[Ll]a|[Dd]u|[Aa]u|[Nn]otre|[Vv]otre|[Cc]e|[Cc]ette|[Uu]ne?)\\s+|${L}[LlDd]['’])${FR_UNIT_CASED}\\s+(?:(?:de\\s+la|de\\s+l['’]|des|du|de|d['’])\\s*)?\\p{Lu}[\\p{L}\\p{M}\\w&-]*`;
+const FR_OWN_INFINITIVE = '(?:piloter|gérer|diriger|assurer|garantir|concevoir|développer|définir|encadrer|animer|coordonner|réaliser|maintenir|construire|superviser|organiser|rédiger|livrer|mettre\\s+en\\s+(?:œuvre|oeuvre|place)|prendre\\s+en\\s+charge)';
+const FR_OWN_STEM = '(?:pilot|gér|dirig|assur|garanti|conce|développ|défini|encadr|anim|coordonn|réalis|mainten|maintien|construi|supervis|organis|rédig|livr)';
+
+export const SOFT_VERB_PATTERNS_FR = [
+  { label: 'participer à', pattern: fr(`${L}particip(?:er|e|es|ez|erez|era|ant)\\s+(?:activement\\s+)?(?:à|au|aux)${R}`) },
+  { label: 'contribuer à', pattern: fr(`${L}contribu(?:er|e|es|ez|erez|era|ant)\\s+(?:activement\\s+)?(?:à|au|aux)${R}`) },
+  { label: 'assister', pattern: fr(`${L}assist(?:er|ez|erez|era)\\s+(?:le|la|les|l['’]|nos|notre|vos)`) },
+  { label: 'aider à', pattern: fr(`${L}aid(?:er|ez|erez|era)\\s+(?:à|au|aux|le|la|les|l['’]|nos|notre)`) },
+  { label: 'en appui / en support', pattern: fr(`${L}en\\s+(?:appui|support|soutien)\\s+(?:à|au|aux|de|des|du|d['’])`) },
+  { label: 'impliqué dans', pattern: fr(`${L}impliqué${E}\\s+dans${R}`) },
+  { label: 'être amené à', pattern: fr(`${L}amené${E}\\s+à${R}`) },
+  { label: 'éventuel (hedged scope)', pattern: fr(`${L}(?:éventuel(?:le)?s?|éventuellement|potentiel(?:le)?s?|potentiellement)${R}`) },
+  { label: 'autres missions', pattern: fr(`${L}autres?\\s+(?:missions?|tâches?|activités?)\\s+(?:connexes?|annexes?|confiées?|qui\\s+pourraient)`) },
+  { label: 'selon les besoins', pattern: fr(`${L}(?:selon|en\\s+fonction\\s+de|suivant)\\s+les\\s+besoins${R}|${L}si\\s+(?:besoin|nécessaire)${R}`) },
+];
+
+const FR = {
+  id: 'fr',
+  // "Rattaché(e) au Directeur technique", "sous la responsabilité du CTO",
+  // "vous reportez à la Head of Data". An article or a placeholder alone is not a title.
+  REPORTS_TO: fr(
+    `(?:${L}rattaché${E}\\s+(?:hiérarchiquement\\s+|directement\\s+)?(?:à|au|aux)`
+    + `|${L}sous\\s+la\\s+(?:responsabilité|direction|supervision|hiérarchie)\\s+(?:directe\\s+)?(?:de|du|des|d['’])`
+    + `|${L}(?:reportez|reporterez|reportera|reporte|reporting)\\s+(?:directement\\s+)?(?:à|au|aux)`
+    + `|${L}rend(?:ez|rez|ra)?\\s+compte\\s+(?:directement\\s+)?(?:à|au|aux))`
+    + `[*_]*(?:\\s*[:–—][*_]*\\s*|\\s+)[*_]*(?:(?:la|le|les|l['’]|notre|votre|un|une)\\s*)?`
+    + `(?!(?:la|le|les|un|une|notre|votre|n\\/a|nc|à\\s+définir|à\\s+préciser|non\\s+(?:précisé|communiqué))${R})\\p{L}[\\p{L}\\p{M}\\w&/'’-]*`,
+  ),
+  // A named unit: "au sein du pôle Smart Data", "l'équipe Plateforme", "la direction des systèmes d'information".
+  NAMED_DEPARTMENT: fr(`${FR_NAMED_UNIT}|${L}(?:[Ll]a|[Dd]e\\s+la|[Nn]otre)\\s+[Dd]irection\\s+(?:des|du|de\\s+la|de\\s+l['’])\\s*\\p{L}{3,}`, 'u'),
+  SUPERVISOR_WORD: fr(`${L}(?:responsable|manager|directeur|directrice|chef(?:fe)?\\s+d['’e]|lead|N\\+1|supérieur${E}\\s+hiérarchique|encadrant${E})${R}`),
+  SUPERVISOR_CONTEXT: fr(`${L}(?:sous|auprès|accompagné${E}|encadré${E}|aux\\s+côtés|rejoi\\p{L}+|intégr\\p{L}+)${R}`),
+  JOINS_A_TEAM: fr(`${L}(?:rejoi\\p{L}+|intégr\\p{L}+|au\\s+sein\\s+d(?:e|u|['’]))\\s*(?:de\\s+)?(?:la\\s+|le\\s+|l['’]|notre\\s+|nos\\s+|une?\\s+)?[\\p{L}\\w&\\s-]{0,40}?${FR_UNIT}${R}`),
+  DEPARTMENT_WORD: fr(`${L}${FR_UNIT}${R}`),
+  CAPITALIZED_DEPARTMENT: fr(FR_NAMED_UNIT, 'u'),
+  OWNED_ACTION: fr(
+    `${L}(?:responsable|garant${E}|en\\s+charge)\\s+(?:de|du|des|d['’])`
+    + `|${L}vous\\s+(?:aurez|avez)\\s+(?:la\\s+responsabilité|pour\\s+missions?|la\\s+charge)`
+    + `|${L}votre\\s+mission\\s+(?:principale\\s+)?(?:consiste(?:ra)?\\s+à|sera\\s+de|est\\s+de)`
+    + `|${L}vous\\s+(?:${FR_OWN_STEM}\\p{L}*|prenez\\s+en\\s+charge|prendrez\\s+en\\s+charge|mettez\\s+en\\s+(?:œuvre|oeuvre|place))`
+    + `|^(?:[-•*·–]\\s*)?${FR_OWN_INFINITIVE}${R}`,
+  ),
+  RESPONSIBILITY_HEADING: fr(
+    `^(?:#+\\s*)?[*_]*(?:(?:vos|tes|les|nos)\\s+)?(?:principales\\s+)?(?:missions?|responsabilités|activités|tâches)(?:\\s+principales)?[*_]*\\s*:?[*_]*\\s*$`
+    + `|^(?:#+\\s*)?[*_]*(?:votre\\s+rôle|votre\\s+quotidien|le\\s+poste|(?:descriptif|description)\\s+du\\s+poste|ce\\s+que\\s+vous\\s+ferez|périmètre(?:\\s+du\\s+poste)?)[*_]*\\s*:?[*_]*\\s*$`
+    + `|^(?:à\\s+ce\\s+titre,?\\s+)?vous\\s+serez\\s+amené${E}\\s+à\\s*:?\\s*$`,
+  ),
+  DELIVERABLE_WORD: fr(
+    `${L}livrables?${R}`
+    + `|${L}vous\\s+(?:produi|livr|rédig|publi|élabor)\\p{L}+`
+    + `|^(?:[-•*·–]\\s*)?(?:produire|livrer|rédiger|publier|élaborer)${R}`,
+  ),
+  FORMAT_NOUN: fr(`${L}(?:rapports?|tableaux?\\s+de\\s+bord|dashboards?|documentations?|documents?|plans?|feuilles?\\s+de\\s+route|roadmaps?|modules?|manuels?|guides?|présentations?|prototypes?|maquettes?|spécifications?|cahiers?\\s+des\\s+charges|dossiers?|comptes?[-\\s]rendus?|supports?\\s+de\\s+formation|ateliers?|notes?\\s+de\\s+cadrage|pipelines?|jeux\\s+de\\s+données|procédures?)${R}`),
+  MEASURE_TERM: fr(
+    `${L}(?:KPIs?|OKRs?|métriques?|quotas?)${R}`
+    + `|${L}indicateurs?\\s+(?:clés?\\s+)?de\\s+(?:performance|réussite|suivi)`
+    + `|${L}objectifs?\\s+(?:chiffrés?|quantitatifs?|mesurables?|à\\s+atteindre)`
+    + `|${L}mesuré${E}\\s+(?:par|sur|à|au|aux)${R}`
+    + `|${L}critères?\\s+de\\s+(?:réussite|succès)`
+    + `|${L}(?:la\\s+réussite|le\\s+succès)\\s+(?:sera|est|se\\s+mesur\\p{L}+)`,
+  ),
+  HORIZON_TERM: fr(
+    `${L}(?:premiers?|premières?)\\s+(?:(?:30|60|90|\\d+|trois|six)\\s+)?(?:jours|semaines|mois)${R}`
+    + `|${L}dans\\s+les\\s+(?:\\d+|trois|six)\\s+(?:premiers?\\s+|premières?\\s+)?(?:jours|semaines|mois)${R}`
+    + `|${L}(?:à\\s+l['’]issue|au\\s+terme|à\\s+la\\s+fin)\\s+de\\s+(?:la\\s+|votre\\s+)?période\\s+d['’]essai`
+    + `|${L}d['’]ici\\s+(?:\\d+|trois|six)\\s+mois${R}`
+    + `|${L}(?:premier\\s+(?:trimestre|semestre)|première\\s+année)${R}`,
+  ),
+  COORD_VERB: fr(
+    `${L}travaill\\p{L}+\\s+(?:en\\s+(?:étroite\\s+)?collaboration\\s+|en\\s+lien\\s+|en\\s+binôme\\s+|étroitement\\s+|main\\s+dans\\s+la\\s+main\\s+)?avec${R}`
+    + `|${L}collabor\\p{L}+\\s+(?:étroite(?:ment)?\\s+)?avec${R}`
+    + `|${L}en\\s+(?:étroite\\s+)?(?:collaboration|lien|relation|interaction|interface|binôme|coordination)\\s+(?:directe?\\s+|étroite?\\s+)?avec${R}`
+    + `|${L}coordonn\\p{L}+\\s+avec${R}`
+    + `|${L}aux\\s+côtés\\s+d(?:e|es|u|['’])`
+    + `|${L}(?:transverses?|pluridisciplinaires?)${R}`,
+  ),
+  NAMED_GROUP: fr(`${L}(?:équipes?\\s+(?:techniques?|produits?|métiers?|projets?|design|data|support|commerciales?|marketing|sécurité|d['’]\\p{L}+|de\\s+\\p{L}+)|développeurs?|ingénieurs?|designers?|product\\s+owners?|PO|QA|testeurs?|DevOps|métiers?|clients?|utilisateurs?|architectes?|chefs?\\s+de\\s+projets?|RH|ressources\\s+humaines|finance|juridique|marketing|commerciaux|support|fournisseurs?|partenaires?|prestataires?|data|sécurité|exploitation|production|direction)${R}`),
+  // "Au quotidien" is how French postings say "day to day"; it is not a cadence.
+  CADENCE_TERM: fr(
+    `${L}(?:quotidien(?:ne|s|nes|nement)|(?<!(?:au|votre|notre|leur|le|du|ton|son)\\s)quotidien|hebdomadaires?|bi-?mensuel(?:le)?s?|mensuel(?:le)?s?|mensuellement|trimestriel(?:le)?s?|annuel(?:le)?s?|sprints?|itérations?)${R}`
+    + `|${L}cycles?\\s+de\\s+(?:release|livraison)`
+    + `|${L}chaque\\s+(?:jour|semaine|mois|trimestre|sprint)${R}`
+    + `|${L}tou(?:s|tes)\\s+les\\s+(?:(?:\\d+|deux|trois)\\s+)?(?:jours|semaines|mois|trimestres)${R}`
+    + `|${L}par\\s+(?:semaine|mois|trimestre)${R}`,
+  ),
+  DELIVERY_CONTEXT: fr(`${L}(?:livr\\p{L}+|releases?|mises?\\s+en\\s+production|déploi\\p{L}+|points?\\s+d['’]avancement|rapports?|reporting|revues?|jalons?|lancements?|publi\\p{L}+|cycles?|sprints?|itérations?|échéances?|démos?|démonstrations?|daily|stand-?ups?|cérémonies|rituels?|comités?)${R}`),
+  VAGUE_CADENCE: fr(`${L}(?:régulièrement|périodique(?:s|ment)?|en\\s+continu|délais\\s+(?:serrés|courts)|échéances?|rythme\\s+soutenu)${R}`),
+  SOFT_VERB_PATTERNS: SOFT_VERB_PATTERNS_FR,
+};
+
+/** Every language the check reads, in the order ties are broken. */
+export const LANGUAGE_PACKS = [EN, FR];
+
+const STATUS_RANK = { missing: 0, partial: 1, present: 2 };
+
+/** The packs named by `languages` (ids), in LANGUAGE_PACKS order; all of them when none is named or none matches. */
+function resolvePacks(languages) {
+  const wanted = Array.isArray(languages) ? languages.map((l) => String(l).toLowerCase()) : [];
+  const chosen = LANGUAGE_PACKS.filter((P) => wanted.includes(P.id));
+  return chosen.length ? chosen : LANGUAGE_PACKS;
+}
+
 // --- soft verbs -------------------------------------------------------------
 
-function detectSoftVerbs(segments, extraSoftVerbs) {
-  const patterns = [...SOFT_VERB_PATTERNS];
+function detectSoftVerbs(segments, extraSoftVerbs, packs) {
+  const patterns = packs.flatMap((P) => P.SOFT_VERB_PATTERNS);
   for (const extra of Array.isArray(extraSoftVerbs) ? extraSoftVerbs : []) {
     if (extra && typeof extra.label === 'string' && extra.pattern instanceof RegExp) patterns.push(extra);
   }
@@ -299,8 +449,9 @@ function detectSoftVerbs(segments, extraSoftVerbs) {
  * Analyze one posting's text.
  *
  * @param {string} text - Posting text (data; only pattern-matched, never acted on).
- * @param {{extraSoftVerbs?: Array<{label: string, pattern: RegExp}>}} [options]
+ * @param {{extraSoftVerbs?: Array<{label: string, pattern: RegExp}>, languages?: string[]}} [options]
  *   `extraSoftVerbs` lets a locale mode set add its own soft-verb patterns.
+ *   `languages` limits the reading to some LANGUAGE_PACKS ids (default: all).
  * @returns {object} Fixed-shape result; see the file header.
  */
 export function analyzeRoleClarity(text, options = {}) {
@@ -308,9 +459,16 @@ export function analyzeRoleClarity(text, options = {}) {
   const segments = segmentText(input);
   const emptyInput = segments.length === 0;
 
+  const packs = resolvePacks(options.languages);
   const points = POINTS.map(({ id, label }) => {
-    const { status, evidence } = DETECTORS[id](segments);
-    return { id, label, status, evidence };
+    // Every pack reads the posting and the strongest answer is kept, the first
+    // pack winning a tie. Nothing in the text picks a pack.
+    let best = { status: 'missing', evidence: [] };
+    for (const P of packs) {
+      const found = DETECTORS[id](segments, P);
+      if (STATUS_RANK[found.status] > STATUS_RANK[best.status]) best = found;
+    }
+    return { id, label, status: best.status, evidence: best.evidence };
   });
 
   const counts = { present: 0, partial: 0, missing: 0 };
@@ -332,7 +490,8 @@ export function analyzeRoleClarity(text, options = {}) {
     points,
     counts,
     missingThreshold: MISSING_THRESHOLD,
-    softVerbs: detectSoftVerbs(segments, options.extraSoftVerbs),
+    languages: packs.map((P) => P.id),
+    softVerbs: detectSoftVerbs(segments, options.extraSoftVerbs, packs),
     askBeforeYouCommit,
     questions,
     note: 'Advisory only: keyword evidence from the posting text, no effect on the 1-5 score.',
@@ -399,6 +558,11 @@ function runSelfTest() {
     extraSoftVerbs: [{ label: 'ondersteuning', pattern: /\bondersteuning\b/i }],
   });
   eq('extra soft verbs extend the list', extended.softVerbs.count, 1);
+
+  const french = analyzeRoleClarity('Rattaché(e) au Directeur technique, au sein du pôle Data.\nVous serez amené à participer aux projets, selon les besoins.');
+  eq('French reporting line and unit are read', french.points.find((p) => p.id === 'supervisor').status, 'present');
+  eq('French soft verbs are counted', french.softVerbs.count, 3);
+  eq('the English pack alone reads no French', analyzeRoleClarity('Rattaché(e) au Directeur technique.', { languages: ['en'] }).counts.present + analyzeRoleClarity('Rattaché(e) au Directeur technique.', { languages: ['en'] }).counts.partial, 0);
 
   console.log(`\nrole-clarity self-test: ${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);

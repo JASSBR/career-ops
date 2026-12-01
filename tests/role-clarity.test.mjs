@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { analyzeRoleClarity, MISSING_THRESHOLD, POINTS, SOFT_VERB_PATTERNS } from '../role-clarity.mjs';
+import { analyzeRoleClarity, LANGUAGE_PACKS, MISSING_THRESHOLD, POINTS, SOFT_VERB_PATTERNS, SOFT_VERB_PATTERNS_FR } from '../role-clarity.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const status = (r, id) => r.points.find((p) => p.id === id).status;
@@ -150,6 +150,110 @@ test('locale sets can extend the soft-verb list; invalid extras are ignored', ()
   });
   assert.deepEqual(r.softVerbs.hits.map((h) => h.label), ['ondersteuning']);
   assert.ok(SOFT_VERB_PATTERNS.every((p) => !p.pattern.global), 'shared patterns must stay stateless');
+});
+
+// --- French postings ----------------------------------------------------------
+// Fictional, like every posting in this file.
+
+const CLEAR_FR = `Responsable de la plateforme pédagogique, Institut Beaurivage
+
+Vous êtes rattaché(e) à la Directrice de la formation, au sein du pôle Pédagogie.
+
+Vos missions :
+- Piloter la feuille de route de la plateforme et gérer les prestataires.
+- Assurer la migration de 40 cours existants.
+- Vous êtes responsable de l'audit d'accessibilité trimestriel.
+
+Livrables : vous rédigez un plan de migration et un rapport de catalogue à chaque trimestre.
+
+La réussite sera mesurée par le taux de complétion des apprenants, avec un objectif chiffré fixé dans les 90 premiers jours.
+
+Vous travaillez en étroite collaboration avec les équipes techniques, les formateurs et la direction.
+Un point d'avancement hebdomadaire et une livraison chaque mois rythment le projet.
+`;
+
+const VAGUE_FR = `Rejoignez une entreprise en pleine croissance !
+
+Vous serez amené à participer à la réflexion sur un éventuel nouvel outil.
+Vous pourrez contribuer aux projets en cours, selon les besoins.
+Autres missions confiées par la direction.
+
+Au quotidien, vous évoluez dans une ambiance conviviale.
+`;
+
+test('a clear French posting is read like a clear English one', () => {
+  const r = analyzeRoleClarity(CLEAR_FR);
+  for (const { id } of POINTS) assert.equal(status(r, id), 'present', id);
+  assert.equal(r.askBeforeYouCommit, false);
+  assert.equal(r.softVerbs.count, 0);
+  for (const p of r.points) for (const e of p.evidence) assert.ok(CLEAR_FR.includes(e), `evidence is a substring: ${e}`);
+});
+
+test('a vague French posting asks before you commit and lists its soft verbs', () => {
+  const r = analyzeRoleClarity(VAGUE_FR);
+  assert.ok(r.counts.missing >= MISSING_THRESHOLD, JSON.stringify(r.counts));
+  assert.equal(r.askBeforeYouCommit, true);
+  assert.equal(r.softVerbs.heavy, true);
+  assert.deepEqual(
+    r.softVerbs.hits.map((h) => h.label),
+    // Within one sentence the hits follow the order of the pattern list.
+    ['participer à', 'être amené à', 'éventuel (hedged scope)', 'contribuer à', 'selon les besoins', 'autres missions'],
+  );
+  assert.equal(status(r, 'cadence'), 'missing', '"Au quotidien" means day to day, not a daily cadence');
+});
+
+test('French: the reporting line needs a title, in every inclusive spelling', () => {
+  const sup = (t) => status(analyzeRoleClarity(t), 'supervisor');
+  for (const line of [
+    'Vous êtes rattaché au Directeur technique.',
+    'Rattachée à la Responsable produit, vous encadrez deux personnes.',
+    'Rattaché(e) au CTO.',
+    'Rattaché·e à la Head of Data.',
+    'Sous la responsabilité du Directeur des opérations.',
+    'Vous reportez directement à la Directrice financière.',
+  ]) assert.equal(sup(line), 'partial', line);
+  for (const line of ['Rattaché à la.', 'Rattaché(e) à : à définir', 'Sous la responsabilité de : non précisé']) {
+    assert.equal(sup(line), 'missing', line);
+  }
+  assert.equal(sup('Rattaché(e) à la Directrice de la formation, au sein du pôle Pédagogie.'), 'present');
+});
+
+test('French: a product name that holds a unit word is not a department', () => {
+  const r = analyzeRoleClarity('Environnement : Azure (Service Bus, Logic Apps), Direction Assistée, Team Foundation Server.');
+  assert.equal(status(r, 'supervisor'), 'missing');
+});
+
+test('French: an infinitive that opens a bullet states the scope; a soft one does not', () => {
+  const owned = analyzeRoleClarity('Vos missions :\n- Piloter les évolutions techniques\n- Garantir la disponibilité des outils');
+  assert.equal(status(owned, 'scope'), 'present');
+  const soft = analyzeRoleClarity('Vos missions :\n- Participer aux ateliers\n- Contribuer à la veille');
+  assert.equal(status(soft, 'scope'), 'partial');
+  assert.equal(soft.softVerbs.count, 2);
+});
+
+test('language packs: every pack reads by default, and `languages` narrows the reading', () => {
+  assert.deepEqual(LANGUAGE_PACKS.map((P) => P.id), ['en', 'fr']);
+  assert.deepEqual(analyzeRoleClarity(CLEAR_FR).languages, ['en', 'fr']);
+
+  const enOnly = analyzeRoleClarity(CLEAR_FR, { languages: ['en'] });
+  assert.deepEqual(enOnly.languages, ['en']);
+  assert.equal(enOnly.counts.present, 0, 'the English pack alone finds nothing in a French posting');
+
+  // An unknown or malformed selection falls back to every pack rather than to none.
+  for (const languages of [['xx'], [], 'fr', null]) {
+    assert.deepEqual(analyzeRoleClarity(CLEAR_FR, { languages }).languages, ['en', 'fr'], JSON.stringify(languages));
+  }
+});
+
+test('language packs: the French pack changes nothing for an English posting', () => {
+  for (const posting of [CLEAR, VAGUE]) {
+    const both = analyzeRoleClarity(posting);
+    const enOnly = analyzeRoleClarity(posting, { languages: ['en'] });
+    assert.deepEqual(both.points, enOnly.points);
+    assert.deepEqual(both.softVerbs, enOnly.softVerbs);
+    assert.deepEqual(both.questions, enOnly.questions);
+  }
+  assert.ok(SOFT_VERB_PATTERNS_FR.every((p) => !p.pattern.global), 'shared patterns must stay stateless');
 });
 
 test('CLI: JSON, --summary, --help, unknown flag, missing file, --self-test', () => {
